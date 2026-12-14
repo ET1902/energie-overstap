@@ -80,11 +80,22 @@ async function stroomEnergyCharts(van, tot) {
   }
   return reeks;
 }
+async function energyZeroBereik(a, b, usageType) {
+  const j = await getJson(`https://api.energyzero.nl/v1/energyprices?fromDate=${a.toISOString()}&tillDate=${new Date(b - 1).toISOString()}&interval=4&usageType=${usageType}&inclBtw=false`, 2);
+  return (j.Prices || []).map((x) => ({ t: Date.parse(x.readingDate), p: x.price })).filter((x) => x.t >= a && x.t < b);
+}
 async function energyZero(van, tot, usageType) {
   const reeks = [];
   for (const [a, b] of maanden(van, tot)) {
-    const j = await getJson(`https://api.energyzero.nl/v1/energyprices?fromDate=${a.toISOString()}&tillDate=${new Date(b - 1).toISOString()}&interval=4&usageType=${usageType}&inclBtw=false`);
-    for (const x of j.Prices || []) reeks.push({ t: Date.parse(x.readingDate), p: x.price });
+    try { reeks.push(...await energyZeroBereik(a, b, usageType)); }
+    catch (e) {
+      // Sinds december 2026 weigert EnergyZero soms lange periodes (HTTP 400): dan per dag.
+      if (!/HTTP 400/.test(e.message)) throw e;
+      for (let d = new Date(a); d < b; d = new Date(d.getTime() + 86400000)) {
+        try { reeks.push(...await energyZeroBereik(d, new Date(Math.min(d.getTime() + 86400000, b)), usageType)); } catch {}
+        await wacht(150);
+      }
+    }
     await wacht(400);
   }
   return reeks;
@@ -111,6 +122,15 @@ if (s12.bron) gebruikteBronnen.add(s12.bron);
 const verleden = s12.reeks.filter((x) => x.t <= nu.getTime());
 const g12 = gemiddelden(verleden);
 if (g12) uit.stroom.gem12m = g12;
+// Maandgemiddelden: nodig om je ijking (kosten t/m een datum) te vergelijken met de markt in díe periode.
+uit.stroom.maanden = { ...(oud.stroom?.maanden || {}) };
+{
+  const perMaand = {};
+  for (const x of verleden) { const k = new Date(x.t).toLocaleDateString('sv-SE', { timeZone: TZ }).slice(0, 7); (perMaand[k] ||= []).push(x); }
+  for (const [k, r] of Object.entries(perMaand)) { const g = gemiddelden(r); if (g && g.punten > 200) uit.stroom.maanden[k] = g; }
+  const houd = Object.keys(uit.stroom.maanden).sort().slice(-40); // ruim 3 jaar
+  uit.stroom.maanden = Object.fromEntries(houd.map((k) => [k, uit.stroom.maanden[k]]));
+}
 uit.stroom.komend = s12.reeks.filter((x) => x.t >= nu.getTime() - 3600e3).slice(0, 48 * 4).map((x) => ({ t: new Date(x.t).toISOString(), p: x.p }));
 
 // Referentiejaren (alleen ophalen als ze nog ontbreken) — nodig om jouw jaarafrekening te schalen
@@ -122,17 +142,35 @@ for (let j = nu.getUTCFullYear() - 2; j < nu.getUTCFullYear(); j++) {
   if (g) uit.stroom.jaren[j] = g;
 }
 
-// Gas (dagprijs)
+// Gas (dagprijs): we bewaren per dag één prijs en halen alleen ontbrekende dagen op.
 try {
-  const gr = await energyZero(jaar12, morgenEind, 3);
-  const gv = gr.filter((x) => x.t <= nu.getTime() && x.p != null);
-  if (gv.length) { uit.gas.gem12m = Math.round(gv.reduce((a, x) => a + x.p, 0) / gv.length * 100000) / 100000; uit.gas.vandaag = gv[gv.length - 1].p; gebruikteBronnen.add('energyzero'); }
+  const dagen = { ...(oud.gas?.dagen || {}) };
+  const dag = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: TZ });
+  const ontbreekt = [];
+  for (let t = jaar12.getTime(); t <= nu.getTime(); t += 86400000) if (dagen[dag(t)] == null) ontbreekt.push(dag(t));
+  if (ontbreekt.length) {
+    const van = new Date(ontbreekt[0] + 'T00:00:00Z'); van.setUTCHours(-1);
+    const r = await energyZero(van, morgenEind, 3);
+    for (const x of r) if (x.p != null) { const d = dag(x.t); (dagen[d] ||= []); if (Array.isArray(dagen[d])) dagen[d].push(x.p); }
+    for (const [d, v] of Object.entries(dagen)) if (Array.isArray(v)) dagen[d] = v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100000) / 100000 : null;
+    gebruikteBronnen.add('energyzero');
+  }
+  const grens = dag(jaar12.getTime());
+  const sleutels = Object.keys(dagen).filter((d) => dagen[d] != null && d >= dag(jaar12.getTime() - 400 * 86400000)).sort();
+  uit.gas.dagen = Object.fromEntries(sleutels.map((d) => [d, dagen[d]]));
+  const laatste12 = sleutels.filter((d) => d >= grens && d <= dag(nu.getTime()));
+  if (laatste12.length >= 300) uit.gas.gem12m = Math.round(laatste12.reduce((a, d) => a + dagen[d], 0) / laatste12.length * 100000) / 100000;
+  else if (oud.gas?.gem12m) { uit.gas.gem12m = oud.gas.gem12m; fouten.push(`Gas: pas ${laatste12.length} dagen bekend; vorig 12-maandsgemiddelde behouden.`); }
+  if (laatste12.length) uit.gas.vandaag = dagen[laatste12[laatste12.length - 1]];
+  uit.gas.maanden = {};
+  for (const d of sleutels) (uit.gas.maanden[d.slice(0, 7)] ||= []).push(dagen[d]);
+  for (const [k, v] of Object.entries(uit.gas.maanden)) uit.gas.maanden[k] = v.length >= 20 ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100000) / 100000 : undefined;
   for (let j = nu.getUTCFullYear() - 2; j < nu.getUTCFullYear(); j++) {
     if (uit.gas.jaren[j]) continue;
     const r = (await energyZero(new Date(Date.UTC(j, 0, 1)), new Date(Date.UTC(j + 1, 0, 1)), 3)).filter((x) => x.p != null);
     if (r.length) uit.gas.jaren[j] = { gem: Math.round(r.reduce((a, x) => a + x.p, 0) / r.length * 100000) / 100000 };
   }
-} catch (e) { fouten.push('EnergyZero gas: ' + e.message); }
+} catch (e) { fouten.push('EnergyZero gas: ' + e.message); if (oud.gas?.gem12m && !uit.gas.gem12m) uit.gas.gem12m = oud.gas.gem12m; }
 
 if (gebruikteBronnen.has('energycharts')) uit.bronnen.push({ naam: 'Energy-Charts (Fraunhofer ISE), day-ahead NL', url: 'https://www.energy-charts.info', licentie: stroomLicentie || 'zie energy-charts.info' });
 if (gebruikteBronnen.has('energyzero')) uit.bronnen.push({ naam: 'EnergyZero (prijsbron van o.a. ANWB Energie)', url: 'https://www.energyzero.nl', licentie: 'Openbare API zonder gepubliceerde voorwaarden; spaarzaam gebruikt (1x per dag).' });

@@ -3,6 +3,7 @@ import { LEEG_PROFIEL, ANWB_DYNAMISCH, STANDAARD_INSTELLINGEN } from './standaar
 
 {
 const SLEUTEL = 'energie-overstap:v1';
+const VERSIE = 'versie 5 · 14 dec 2026';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const euro = (x, d = 0) => (x < 0 ? '−' : '') + '€ ' + Math.abs(x).toLocaleString('nl-NL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -55,7 +56,8 @@ const data = { tarieven: null, basisAanbod: [], prijzen: null, geladen: null, fo
 async function laadData(handmatig) {
   const haal = async (p) => { const r = await fetch(p, { cache: 'no-store' }); if (!r.ok) throw new Error(p + ': HTTP ' + r.status); return r.json(); };
   try {
-    const [t, a, p] = await Promise.all([haal('data/tarieven.json'), haal('data/aanbiedingen.json'), haal('data/prijzen.json').catch(() => null)]);
+    const [t, a, p, st] = await Promise.all([haal('data/tarieven.json'), haal('data/aanbiedingen.json'), haal('data/prijzen.json').catch(() => null), haal('data/status.json').catch(() => null)]);
+    data.status = st && st.gecontroleerd ? st : null;
     data.tarieven = t; data.basisAanbod = a.aanbiedingen || []; data.prijzen = p && p.bijgewerkt ? p : null; data.prijsFouten = p?.fouten || [];
     data.geladen = new Date().toISOString(); data.fout = null;
     if (standBijStart && profielCompleet()) { standBijStart = false; try { history.replaceState(null, '', '#overzicht'); } catch {} setTimeout(openStand, 300); }
@@ -128,6 +130,7 @@ function renderOverzicht() {
       <p>${esc(adv.tekst)}</p>
       ${b ? `<p class="regel">Zekerheid <span class="badge b-${b.zekerheid.niveau}">${b.zekerheid.niveau}</span> ${i('zekerheid')}</p>` : ''}
       ${adv.noot ? `<p class="klein">${esc(adv.noot)}</p>` : ''}
+      ${veranderingTekst(A) ? `<p class="klein">${esc(veranderingTekst(A))}</p>` : ''}
       ${adv.wanneer ? `<p class="klein">${esc(adv.wanneer)}</p>` : ''}
     </div>
     <div class="kaart"><h3>Beste opties ${i('zekerheid')}</h3>
@@ -139,6 +142,7 @@ function renderOverzicht() {
    </div>
    <div>
     ${standKaart()}
+    ${statusKaart()}
     ${w.length ? `<div class="kaart"><h3>Aandachtspunten</h3><ul class="melding">${w.map((x) => `<li class="${esc(x.ernst)}">${esc(x.tekst)}</li>`).join('')}</ul></div>` : ''}
     <div class="kaart"><h3>Beursprijs ${i('beurs')}</h3>
       ${nu ? `<p>Nu <b>${euro(nu.p * 1.21, 3)}</b> per kWh <span class="klein">(incl. btw, zonder opslag en belasting)</span></p><div class="fig" id="koers"></div>` : '<p class="klein">Geen actuele uurprijzen beschikbaar.</p>'}
@@ -161,6 +165,32 @@ function renderOverzicht() {
   if ($('#verloop')) tekenVerloop($('#verloop'));
 }
 
+function veranderingTekst(A) {
+  const h = staat.historie || [], grens = Date.parse(vandaag()) - 6 * 86400000;
+  const oud = [...h].reverse().find((x) => Date.parse(x.d) <= grens);
+  if (!oud) return '';
+  const dk = Math.round(A.basis.totaal) - oud.huidig, db = Math.round(A.beste?.besparing ?? 0) - oud.besparing;
+  return `Sinds ${datumNL(oud.d)}: verwachte kosten huidig contract ${dk === 0 ? 'gelijk' : (dk > 0 ? '+' : '−') + '€\u00a0' + Math.abs(dk)}, besparing beste optie ${db === 0 ? 'gelijk' : (db > 0 ? '+' : '−') + '€\u00a0' + Math.abs(db)}. Bij dynamische contracten bewegen alle leveranciers mee met dezelfde beursprijs; het verschil tussen leveranciers verandert daardoor maar weinig.`;
+}
+function checkStatus() {
+  const st = data.status;
+  if (!st) return { ok: false, tekst: 'De dagelijkse check heeft nog niet gedraaid met deze versie.' };
+  const uur = Math.round((Date.now() - Date.parse(st.gecontroleerd)) / 3600e3);
+  const wanneer = uur < 1 ? 'zojuist' : uur < 24 ? `${uur} uur geleden` : `${Math.round(uur / 24)} dagen geleden`;
+  const problemen = [];
+  if (!st.profielIngesteld) problemen.push('geheim PROFIEL_JSON ontbreekt in GitHub');
+  else if (st.profielGeldig === false) problemen.push('PROFIEL_JSON is ongeldig');
+  if (!st.ntfyIngesteld) problemen.push('geheim NTFY_TOPIC ontbreekt in GitHub');
+  if (st.ntfyFout) problemen.push('ntfy gaf een fout (' + st.ntfyFout + ')');
+  if (uur > 36) problemen.push('de laatste check is meer dan een dag oud');
+  return { ok: !problemen.length, wanneer, problemen, tekst: st.uitkomst, st };
+}
+function statusKaart() {
+  const c = checkStatus();
+  return `<div class="kaart stand ${c.ok ? '' : 'oud'}"><b>Dagelijkse check</b> ${c.ok ? '<span class="badge b-hoog">werkt</span>' : '<span class="badge b-laag">let op</span>'}
+    <span class="uitleg">${c.wanneer ? 'Laatst: ' + esc(c.wanneer) + '. ' : ''}${esc(c.tekst || '')}</span>
+    ${c.problemen?.length ? `<ul class="melding">${c.problemen.map((x) => `<li class="hoog">${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
+}
 function standDagen() {
   const d = staat.profiel.ijking?.datum; if (!d) return null;
   return Math.round((Date.parse(vandaag()) - Date.parse(d)) / 86400000);
@@ -525,8 +555,9 @@ function renderAanbod() {
 function renderMeer() {
   const el = $('#meer'), s = staat.instellingen;
   el.innerHTML = `<h2>Meldingen</h2>
+  ${statusKaart()}
   <form class="kaart" onsubmit="return false"><div class="velden">
-    ${veld('instellingen.meldingen', 'Meldingen aan', 'aan')}${veld('instellingen.weekoverzicht', 'Elke maandag een kort overzicht', 'aan')}${veld('instellingen.standHerinnering', 'Op de 1e van de maand: herinnering om je stand bij te werken', 'aan')}
+    ${veld('instellingen.meldingen', 'Meldingen aan', 'aan')}${veld('instellingen.weekoverzicht', 'Elke maandag een kort overzicht (handig om te zien dat het werkt)', 'aan')}${veld('instellingen.standHerinnering', 'Op de 1e van de maand: herinnering om je stand bij te werken', 'aan')}
     ${veld('instellingen.drempel', 'Melden vanaf besparing', 'getal', { voor: '€', na: '/jaar', info: 'drempel' })}
     ${veld('instellingen.dagenVoorEinde', 'Waarschuwen voor einde contract', 'getal', { na: 'dagen' })}
   </div></form>
@@ -555,7 +586,8 @@ function renderMeer() {
    <p><b>De repository is openbaar</b> en bevat alleen de app, tarieven en beursprijzen. De logboeken tonen geen bedragen.</p>
    <p><b>Zonder internet</b> werkt alles met de laatst geladen gegevens. Online nodig: nieuwe prijzen, tarieven, aanbiedingen en meldingen.</p>
    <p><b>Beursprijzen:</b> ${(data.prijzen?.bronnen || []).map((b) => `${esc(b.naam)} (${esc(b.licentie || '')})`).join('; ') || 'nog niet opgehaald'}.</p>
-   <p>Geen financieel advies. Controleer een aanbod altijd bij de leverancier voordat je overstapt.</p></div></details>`;
+   <p>Geen financieel advies. Controleer een aanbod altijd bij de leverancier voordat je overstapt.</p>
+   <p>App: ${VERSIE}.</p></div></details>`;
   koppelVelden(el);
   $('#maakNtfy').onclick = () => { const b = new Uint8Array(12); crypto.getRandomValues(b); staat.instellingen.ntfyOnderwerp = 'energie-' + Array.from(b, (x) => x.toString(36).padStart(2, '0')).join('').slice(0, 20); bewaar(); render(); toast('Nieuw onderwerp. Zet het ook in ntfy en GitHub.'); };
   $('#kopProfiel').onclick = () => kopieer(JSON.stringify(exportObject()), 'Gekopieerd. Plak het in GitHub als geheim PROFIEL_JSON.');

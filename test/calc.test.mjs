@@ -118,3 +118,13 @@ test('aandelen lopen van 0 naar 1 en januari is onbetrouwbaar', () => {
   assert.ok(verstrekenAandeel('2026-06-30', 'zon') > 0.5);
   assert.equal(jaarSchatting({ datum: '2027-01-20', stroomAfname: 400, teruglevering: 20, gas: 20 }, { laadKwh: 2813 }).betrouwbaar, false);
 });
+
+test('met ijking werken latere prijsstijgingen toch door', () => {
+  const ij = { datum: '2026-07-01', vanaf: '2026-01-01', kosten: 900, stroomAfname: 2000, teruglevering: 1000, gas: 300, laadKwh: 0 };
+  const p = { ...P, ijking: ij };
+  const maanden = Object.fromEntries(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07'].map((m) => [m, { verbruik: 0.12, zon: 0.06, nacht: 0.1 }]));
+  const pr = (v) => ({ bijgewerkt: '2026-12-01T05:00:00Z', bronnen: [], stroom: { gem12m: { verbruik: v, zon: 0.06, nacht: 0.1 }, jaren: { 2025: { verbruik: 0.10, zon: 0.05 } }, maanden }, gas: {} });
+  const laag = bepaalMarkt(p, pr(0.12), ANWB_DYNAMISCH, T), hoog = bepaalMarkt(p, pr(0.15), ANWB_DYNAMISCH, T);
+  assert.ok(Math.abs(hoog.afname / laag.afname - 1.25) < 0.01, `${hoog.afname / laag.afname}`);
+  assert.ok(laag.ijkFactor > 0);
+});

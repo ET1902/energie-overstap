@@ -15,54 +15,68 @@ export function tarievenVoorJaar(tarieven, jaar) {
   return { ...tarieven.jaren[String(laatste)], jaar, geschat: true, saldering: jaar < 2027 ? true : false };
 }
 
-/** Marktprijzen (excl. btw) die voor de berekening worden aangenomen. */
+/** Marktprijzen (excl. btw) die voor de berekening worden aangenomen.
+ *
+ * Basis: jouw gemiddelde beursprijzen uit de jaarafrekening (incl. jouw verbruiksprofiel).
+ * 1. Marktfactor: hoe de beurs van de afgelopen 12 maanden zich verhoudt tot dat jaar (verbruiks-, zon- en gasprofiel).
+ * 2. IJking: jouw werkelijke kosten tot nu toe corrigeren het profiel (factor c). We delen de ijkfactor door de
+ *    marktfactor van díe periode, zodat de correctie blijft staan maar latere prijsbewegingen gewoon doorwerken.
+ */
 export function bepaalMarkt(profiel, prijzen, huidig, tarieven) {
   const basis = profiel.gerealiseerd; // uit jaarafrekening, incl. btw
-  const out = {
-    afname: basis.stroomAfnamePrijs / (1 + BTW),
-    terug: basis.stroomTerugPrijs / (1 + BTW),
-    nacht: basis.stroomAfnamePrijs / (1 + BTW),
-    gas: basis.gasPrijs / (1 + BTW),
-    methode: 'Jouw gemiddelde beursprijzen uit de jaarafrekening ' + basis.jaar + ' (geen actuele koersdata beschikbaar).',
-    nachtGeschat: true,
-    peildatum: null,
-    bron: 'Jaarafrekening ' + basis.jaar,
+  const b = { afname: basis.stroomAfnamePrijs / (1 + BTW), terug: basis.stroomTerugPrijs / (1 + BTW), gas: basis.gasPrijs / (1 + BTW) };
+  const s = prijzen && prijzen.stroom, g = prijzen && prijzen.gas;
+  const ref = s && s.jaren && s.jaren[basis.jaar], gref = g && g.jaren && g.jaren[basis.jaar];
+  const heeftData = !!(s && s.gem12m && ref);
+  const f = {
+    v: heeftData ? s.gem12m.verbruik / ref.verbruik : 1,
+    z: heeftData ? s.gem12m.zon / ref.zon : 1,
+    g: g && g.gem12m && gref && gref.gem ? g.gem12m / gref.gem : heeftData ? s.gem12m.verbruik / ref.verbruik : 1,
   };
-  const s = prijzen && prijzen.stroom;
-  const ref = s && s.jaren && s.jaren[basis.jaar];
-  if (s && s.gem12m && ref) {
-    const fv = s.gem12m.verbruik / ref.verbruik, fz = s.gem12m.zon / ref.zon;
-    out.afname = out.afname * fv;
-    out.terug = out.terug * fz;
-    out.nacht = s.gem12m.nacht; out.nachtGeschat = false;
-    out.methode = `Jouw gemiddelden uit ${basis.jaar}, geschaald met de beursprijzen van de afgelopen 12 maanden t.o.v. ${basis.jaar} (verbruiksprofiel ×${nl(fv, 2)}, zonprofiel ×${nl(fz, 2)}).`;
-    out.peildatum = prijzen.bijgewerkt;
-    out.bron = (prijzen.bronnen || []).map((b) => b.naam).join(' + ');
-  } else if (s && s.gem12m) {
-    out.nacht = s.gem12m.nacht * (out.afname / s.gem12m.verbruik); out.nachtGeschat = true;
-  }
-  const g = prijzen && prijzen.gas;
-  const gref = g && g.jaren && g.jaren[basis.jaar];
-  if (g && g.gem12m && gref && gref.gem) out.gas = out.gas * (g.gem12m / gref.gem);
-  // IJking op de stand in de app van je leverancier heeft voorrang: dat zijn jouw echte kosten dit jaar.
+  let c = 1, ijkFactor = null, ijkTekst = '';
   const ij = profiel.ijking;
   if (ij && ij.kosten > 0 && ij.datum && huidig && tarieven) {
-    const basisMarkt = { ...out, afname: basis.stroomAfnamePrijs / (1 + BTW), terug: basis.stroomTerugPrijs / (1 + BTW), gas: basis.gasPrijs / (1 + BTW), nacht: basis.stroomAfnamePrijs / (1 + BTW) };
-    const k = ijkFactor(ij, profiel, huidig, basisMarkt, tarieven);
+    const k = ijkFactor = ijkFactorBerekend(ij, profiel, huidig, { ...b, nacht: b.afname }, tarieven);
     if (k && k > 0.3 && k < 4) {
-      const nachtRatio = s && s.gem12m ? s.gem12m.nacht / s.gem12m.verbruik : 1;
-      out.afname = basisMarkt.afname * k; out.terug = basisMarkt.terug * k; out.gas = basisMarkt.gas * k;
-      out.nacht = out.afname * nachtRatio;
-      out.ijkFactor = k;
-      out.methode = `Geijkt op jouw werkelijke kosten volgens ${huidig.leverancier || 'je leverancier'} (${euroNL(ij.kosten)} t/m ${datumKort(ij.datum)}): beursprijzen uit ${basis.jaar} × ${nl(k, 2)}.` + (s && s.gem12m ? ' Nachtprijs-verhouding uit actuele beursdata.' : ' Nachtprijs gelijk aan gemiddelde (geen beursdata).');
-      out.peildatum = out.peildatum || ij.datum;
-    }
+      const fPeriode = heeftData ? marktFactorPeriode(s, ref, ij.vanaf || ij.datum.slice(0, 4) + '-01-01', ij.datum) : 1;
+      c = Math.min(1.6, Math.max(0.6, k / (fPeriode || 1)));
+      ijkTekst = ` IJking op je kosten t/m ${datumKort(ij.datum)} (${euroNL(ij.kosten)}): correctie ×${nl(c, 2)}.`;
+    } else ijkFactor = null;
   }
+  const nachtRatio = heeftData && s.gem12m.nacht && s.gem12m.verbruik ? s.gem12m.nacht / s.gem12m.verbruik : 1;
+  const out = {
+    afname: b.afname * f.v * c,
+    terug: b.terug * f.z * c,
+    gas: b.gas * f.g * c,
+    nachtGeschat: !heeftData,
+    factoren: { stroom: f.v, zon: f.z, gas: f.g, correctie: c },
+    ijkFactor,
+    peildatum: heeftData ? prijzen.bijgewerkt : ij && ij.datum ? ij.datum : null,
+    bron: heeftData ? (prijzen.bronnen || []).map((x) => x.naam).join(' + ') : 'Jaarafrekening ' + basis.jaar,
+  };
+  out.nacht = out.afname * nachtRatio;
+  out.methode = (heeftData
+    ? `Jouw beursprijzen uit ${basis.jaar}, geschaald met de beurs van de afgelopen 12 maanden (stroom ×${nl(f.v, 2)}, zon ×${nl(f.z, 2)}, gas ×${nl(f.g, 2)} t.o.v. ${basis.jaar}).`
+    : `Jouw beursprijzen uit de jaarafrekening ${basis.jaar} (geen actuele beursdata beschikbaar).`) + ijkTekst;
   return out;
 }
 
+/** Gemiddelde marktfactor (verbruiksprofiel) over een periode, uit maandgemiddelden. */
+export function marktFactorPeriode(s, ref, vanISO, totISO) {
+  const m = s.maanden || {};
+  let som = 0, n = 0;
+  for (let d = new Date(vanISO.slice(0, 7) + '-01T00:00:00Z'); d.toISOString().slice(0, 7) <= totISO.slice(0, 7); d.setUTCMonth(d.getUTCMonth() + 1)) {
+    const k = d.toISOString().slice(0, 7), w = m[k];
+    if (w && w.verbruik) { som += w.verbruik; n++; }
+  }
+  if (n >= 2) return som / n / ref.verbruik;
+  return s.gem12m.verbruik / ref.verbruik; // geen maanddata: beste benadering
+}
+
+export const ijkFactor = (...a) => ijkFactorBerekend(...a);
+
 /** Zoekt de factor op de beursprijzen waarmee het model jouw werkelijke kosten tot nu toe reproduceert. */
-export function ijkFactor(ij, profiel, huidig, markt, tarieven) {
+export function ijkFactorBerekend(ij, profiel, huidig, markt, tarieven) {
   const van = new Date((ij.vanaf || ij.datum.slice(0, 4) + '-01-01') + 'T00:00:00Z');
   const tot = new Date(ij.datum + 'T00:00:00Z');
   const f = (tot - van) / DAG / 365;

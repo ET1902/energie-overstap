@@ -18,6 +18,15 @@ const test = process.env.TESTMELDING === 'true';
 // Diagnose zonder geheimen te tonen:
 console.log(`Instellingen: NTFY_TOPIC ${onderwerp ? `ingesteld (${onderwerp.length} tekens${onderwerp.startsWith('energie-') ? ', gemaakt in de app' : ''})` : 'ONTBREEKT'}; PROFIEL_JSON ${profielTekst ? 'ingesteld' : 'ONTBREEKT'}; MELDING_EMAIL ${email ? 'ingesteld' : 'niet ingesteld'}; testmelding ${test ? 'ja' : 'nee'}.`);
 
+// Openbaar statusbestand (zonder bedragen of persoonsgegevens), zodat de app kan laten zien of de check werkte.
+const status = { gecontroleerd: new Date().toISOString(), ntfyIngesteld: !!onderwerp, emailIngesteld: !!email, profielIngesteld: !!profielTekst, profielGeldig: null, testmelding: test, meldingen: 0, verstuurd: 0, ntfyFout: null, uitkomst: '' };
+function klaar(uitkomst, code = 0) {
+  status.uitkomst = uitkomst;
+  try { fs.writeFileSync(new URL('../data/status.json', import.meta.url), JSON.stringify(status, null, 1)); } catch {}
+  console.log(uitkomst);
+  process.exit(code);
+}
+
 async function stuur(m) {
   if (!onderwerp) return false;
   // Parameters via de URL (ntfy ondersteunt dat), zodat tekens als € geen probleem geven in HTTP-headers.
@@ -26,17 +35,17 @@ async function stuur(m) {
   if (email) q.set('email', email);
   try {
     const r = await fetch(`https://ntfy.sh/${encodeURIComponent(onderwerp)}?${q}`, { method: 'POST', body: m.tekst });
-    if (!r.ok) console.log(`ntfy gaf HTTP ${r.status}. Controleer het geheim NTFY_TOPIC.`);
+    if (!r.ok) { status.ntfyFout = 'HTTP ' + r.status; console.log(`ntfy gaf HTTP ${r.status}. Controleer het geheim NTFY_TOPIC.`); }
     return r.ok;
-  } catch (e) { console.log('ntfy niet bereikbaar: ' + e.message); return false; }
+  } catch (e) { status.ntfyFout = 'niet bereikbaar'; console.log('ntfy niet bereikbaar: ' + e.message); return false; }
 }
 
 if (!profielTekst) {
-  if (test) console.log(`Testmelding zonder profiel: ${(await stuur({ titel: 'Testmelding energie-app', tekst: 'De verbinding met je telefoon werkt. Zet nog het geheim PROFIEL_JSON in GitHub voor de persoonlijke check.', prioriteit: 3, tags: 'white_check_mark' })) ? 'verstuurd' : 'NIET verstuurd'}.`);
-  console.log('Geen PROFIEL_JSON ingesteld; persoonlijke check overgeslagen.'); process.exit(0);
+  if (test) { status.meldingen = 1; if (await stuur({ titel: 'Testmelding energie-app', tekst: 'De verbinding met je telefoon werkt. Zet nog het geheim PROFIEL_JSON in GitHub voor de persoonlijke check.', prioriteit: 3, tags: 'white_check_mark' })) status.verstuurd = 1; }
+  klaar('Geen PROFIEL_JSON ingesteld in GitHub: de persoonlijke check is overgeslagen.');
 }
 let invoer;
-try { invoer = JSON.parse(profielTekst); } catch { console.log('PROFIEL_JSON is geen geldige JSON. Kopieer hem opnieuw uit de app (Meldingen → Kopieer gegevens voor GitHub).'); if (test) await stuur({ titel: 'Testmelding energie-app', tekst: 'Je telefoon is bereikbaar, maar PROFIEL_JSON in GitHub is ongeldig. Kopieer hem opnieuw uit de app.', prioriteit: 3, tags: 'warning' }); process.exit(1); }
+try { invoer = JSON.parse(profielTekst); status.profielGeldig = true; } catch { status.profielGeldig = false; if (test) { status.meldingen = 1; if (await stuur({ titel: 'Testmelding energie-app', tekst: 'Je telefoon is bereikbaar, maar PROFIEL_JSON in GitHub is ongeldig. Kopieer hem opnieuw uit de app.', prioriteit: 3, tags: 'warning' })) status.verstuurd = 1; } klaar('PROFIEL_JSON in GitHub is geen geldige tekst. Kopieer hem opnieuw uit de app (Meldingen → Kopieer gegevens voor GitHub).', 1); }
 
 const tarieven = lees('../data/tarieven.json');
 const prijzen = (() => { try { return lees('../data/prijzen.json'); } catch { return null; } })();
@@ -44,10 +53,10 @@ const basisAanbod = lees('../data/aanbiedingen.json').aanbiedingen;
 const verborgen = new Set(invoer.verborgen || []);
 const aanbiedingen = [...basisAanbod.filter((a) => !verborgen.has(a.id)), ...(invoer.eigenAanbiedingen || [])];
 const instellingen = { ...STANDAARD_INSTELLINGEN, ...(invoer.instellingen || {}) };
-if (instellingen.meldingen === false && !test) { console.log('Meldingen staan uit in je profiel.'); process.exit(0); }
+if (instellingen.meldingen === false && !test) klaar('Meldingen staan uit in je gegevens (app → Meldingen).');
 
 const res = analyse({ profiel: invoer.profiel, huidig: invoer.huidig, aanbiedingen, prijzen, tarieven, instellingen, vandaagISO: vandaag });
-if (res.fout) { console.log('Profiel onvolledig: ' + res.fout); process.exit(1); }
+if (res.fout) klaar('Je gegevens in PROFIEL_JSON zijn onvolledig: ' + res.fout, 1);
 const w = waarschuwingen({ huidig: invoer.huidig, aanbiedingen, prijzen, instellingen, vandaagISO: vandaag, analyseResultaat: res });
 
 const staat = (() => { try { return JSON.parse(fs.readFileSync(STAAT)); } catch { return { gemeld: {} }; } })();
@@ -84,12 +93,15 @@ if (instellingen.standHerinnering !== false && dagVanMaand === 1 && !staat.gemel
 if (test) {
   berichten.push({ titel: 'Testmelding energie-app', tekst: `De meldingen werken.\nHuidig advies: ${res.advies.tekst}`, prioriteit: 3, tags: 'white_check_mark' });
 }
-if (!berichten.length) console.log(`Geen melding nodig (advies: ${res.advies.soort}; drempel wordt niet gehaald of er is niets nieuws).`);
 
 let verstuurd = 0;
 for (const m of berichten) if (await stuur(m)) verstuurd++;
 fs.mkdirSync('.staat', { recursive: true });
 fs.writeFileSync(STAAT, JSON.stringify(staat));
-console.log(`Check uitgevoerd op ${vandaag}. Nieuwe meldingen: ${berichten.length}, verstuurd: ${verstuurd}${onderwerp ? '' : ' (geen NTFY_TOPIC ingesteld)'}.`);
+status.meldingen = berichten.length; status.verstuurd = verstuurd;
+klaar(!berichten.length ? 'Check uitgevoerd. Niets nieuws te melden (geen nieuwe overstapkans boven je drempel, geen herinnering vandaag).'
+  : !onderwerp ? `Check uitgevoerd: ${berichten.length} melding(en), maar NTFY_TOPIC ontbreekt in GitHub, dus niets verstuurd.`
+  : verstuurd === berichten.length ? `Check uitgevoerd: ${verstuurd} melding(en) verstuurd naar ntfy.`
+  : `Check uitgevoerd: ${verstuurd} van ${berichten.length} melding(en) verstuurd${status.ntfyFout ? ' (ntfy: ' + status.ntfyFout + ')' : ''}.`);
 
 function dagenSinds(d) { return (new Date(vandaag) - new Date(d)) / 86400000; }
