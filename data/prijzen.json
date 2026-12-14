@@ -1,15 +1,10 @@
 {
- "bijgewerkt": "2026-12-14T13:41:32.591Z",
+ "bijgewerkt": "2026-12-14T13:47:28.607Z",
  "bronnen": [
   {
    "naam": "Energy-Charts (Fraunhofer ISE), day-ahead NL",
    "url": "https://www.energy-charts.info",
    "licentie": "CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de"
-  },
-  {
-   "naam": "EnergyZero (prijsbron van o.a. ANWB Energie)",
-   "url": "https://www.energyzero.nl",
-   "licentie": "Openbare API zonder gepubliceerde voorwaarden; spaarzaam gebruikt (1x per dag)."
   }
  ],
  "fouten": [],
@@ -32,10 +27,10 @@
   },
   "gem12m": {
    "basis": 0.12695,
-   "zon": 0.07528,
-   "verbruik": 0.13558,
+   "zon": 0.07529,
+   "verbruik": 0.13559,
    "nacht": 0.12183,
-   "punten": 36223
+   "punten": 36224
   },
   "maanden": {
    "2025-12": {
@@ -123,18 +118,14 @@
     "punten": 2784
    },
    "2026-12": {
-    "basis": 0.26157,
-    "zon": 0.28641,
-    "verbruik": 0.2733,
+    "basis": 0.26152,
+    "zon": 0.28621,
+    "verbruik": 0.27326,
     "nacht": 0.18971,
-    "punten": 1303
+    "punten": 1304
    }
   },
   "komend": [
-   {
-    "t": "2026-12-14T12:45:00.000Z",
-    "p": 0.19898
-   },
    {
     "t": "2026-12-14T13:00:00.000Z",
     "p": 0.208

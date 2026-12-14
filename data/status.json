@@ -1,12 +1,12 @@
 {
- "gecontroleerd": "2026-12-14T13:42:59.004Z",
+ "gecontroleerd": "2026-12-14T13:48:05.913Z",
  "ntfyIngesteld": true,
- "emailIngesteld": true,
+ "emailIngesteld": false,
  "profielIngesteld": true,
  "profielGeldig": true,
  "testmelding": true,
  "meldingen": 2,
- "verstuurd": 0,
- "ntfyFout": "HTTP 400",
- "uitkomst": "Check uitgevoerd: 0 van 2 melding(en) verstuurd (ntfy: HTTP 400)."
+ "verstuurd": 2,
+ "ntfyFout": null,
+ "uitkomst": "Check uitgevoerd: 2 melding(en) verstuurd naar ntfy."
 }
