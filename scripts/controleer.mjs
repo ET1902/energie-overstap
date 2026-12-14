@@ -30,11 +30,20 @@ function klaar(uitkomst, code = 0) {
 async function stuur(m) {
   if (!onderwerp) return false;
   // Parameters via de URL (ntfy ondersteunt dat), zodat tekens als € geen probleem geven in HTTP-headers.
-  const q = new URLSearchParams({ title: m.titel, priority: String(m.prioriteit), tags: m.tags });
-  if (process.env.APP_URL) q.set('click', process.env.APP_URL + (m.pad || ''));
-  if (email) q.set('email', email);
+  const bouw = (metEmail) => {
+    const q = new URLSearchParams({ title: m.titel, priority: String(m.prioriteit), tags: m.tags });
+    if (process.env.APP_URL) q.set('click', process.env.APP_URL + (m.pad || ''));
+    if (metEmail) q.set('email', email);
+    return `https://ntfy.sh/${encodeURIComponent(onderwerp)}?${q}`;
+  };
   try {
-    const r = await fetch(`https://ntfy.sh/${encodeURIComponent(onderwerp)}?${q}`, { method: 'POST', body: m.tekst });
+    let r = await fetch(bouw(!!email), { method: 'POST', body: m.tekst });
+    if (!r.ok && email && r.status === 400) {
+      // ntfy.sh staat e-mail zonder (geverifieerd) account niet toe en weigert dan het hele bericht. Dan zonder e-mail.
+      status.emailFout = 'ntfy.sh verstuurt geen e-mail zonder account';
+      console.log('E-mail via ntfy.sh is niet toegestaan zonder account; push wordt zonder e-mail verstuurd.');
+      r = await fetch(bouw(false), { method: 'POST', body: m.tekst });
+    }
     if (!r.ok) { status.ntfyFout = 'HTTP ' + r.status; console.log(`ntfy gaf HTTP ${r.status}. Controleer het geheim NTFY_TOPIC.`); }
     return r.ok;
   } catch (e) { status.ntfyFout = 'niet bereikbaar'; console.log('ntfy niet bereikbaar: ' + e.message); return false; }

@@ -3,7 +3,7 @@ import { LEEG_PROFIEL, ANWB_DYNAMISCH, STANDAARD_INSTELLINGEN } from './standaar
 
 {
 const SLEUTEL = 'energie-overstap:v1';
-const VERSIE = 'versie 5 · 14 dec 2026';
+const VERSIE = 'versie 5.1 · 14 dec 2026';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const euro = (x, d = 0) => (x < 0 ? '−' : '') + '€ ' + Math.abs(x).toLocaleString('nl-NL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -181,7 +181,8 @@ function checkStatus() {
   if (!st.profielIngesteld) problemen.push('geheim PROFIEL_JSON ontbreekt in GitHub');
   else if (st.profielGeldig === false) problemen.push('PROFIEL_JSON is ongeldig');
   if (!st.ntfyIngesteld) problemen.push('geheim NTFY_TOPIC ontbreekt in GitHub');
-  if (st.ntfyFout) problemen.push('ntfy gaf een fout (' + st.ntfyFout + ')');
+  if (st.ntfyFout) problemen.push('ntfy gaf een fout (' + st.ntfyFout + ')' + (st.emailIngesteld ? '. Verwijder het geheim MELDING_EMAIL in GitHub: ntfy.sh verstuurt geen e-mail zonder account.' : ''));
+  if (st.emailFout) problemen.push('Geheim MELDING_EMAIL wordt genegeerd: ' + st.emailFout + '. Je kunt het verwijderen.');
   if (uur > 36) problemen.push('de laatste check is meer dan een dag oud');
   return { ok: !problemen.length, wanneer, problemen, tekst: st.uitkomst, st };
 }
@@ -573,7 +574,7 @@ function renderMeer() {
     <details><summary>Andere kanalen</summary><table class="stack"><thead><tr><th>Kanaal</th><th>Kosten</th><th>Privacy</th></tr></thead><tbody>
       <tr><td><b>In de app</b></td><td>gratis</td><td>blijft op je toestel</td></tr>
       <tr><td><b>Push via ntfy</b></td><td>gratis</td><td>meldingstekst gaat via ntfy.sh</td></tr>
-      <tr><td><b>E-mail via ntfy</b></td><td>gratis (beperkt per dag)</td><td>geheim <code>MELDING_EMAIL</code>; adres gaat naar ntfy.sh</td></tr>
+      <tr><td><b>E-mail via ntfy</b></td><td>alleen met een (geverifieerd) ntfy-account</td><td>zonder account weigert ntfy.sh e-mail; laat <code>MELDING_EMAIL</code> leeg</td></tr>
       <tr><td><b>Sms / WhatsApp</b></td><td>betaald per bericht</td><td>niet ingebouwd</td></tr></tbody></table></details>
   </div>
   <details class="kaart"><summary>Instellingen voor gevorderden</summary><form onsubmit="return false"><div class="velden">
