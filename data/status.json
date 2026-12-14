@@ -1,1 +1,12 @@
-{"gecontroleerd": null, "uitkomst": "Nog geen check uitgevoerd met deze versie."}
+{
+ "gecontroleerd": "2026-12-14T13:40:44.101Z",
+ "ntfyIngesteld": true,
+ "emailIngesteld": true,
+ "profielIngesteld": true,
+ "profielGeldig": true,
+ "testmelding": false,
+ "meldingen": 2,
+ "verstuurd": 0,
+ "ntfyFout": "HTTP 400",
+ "uitkomst": "Check uitgevoerd: 0 van 2 melding(en) verstuurd (ntfy: HTTP 400)."
+}
