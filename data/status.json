@@ -1,12 +1,12 @@
 {
- "gecontroleerd": "2026-12-20T04:59:26.128Z",
+ "gecontroleerd": "2026-12-21T05:22:04.857Z",
  "ntfyIngesteld": true,
  "emailIngesteld": false,
  "profielIngesteld": true,
  "profielGeldig": true,
  "testmelding": false,
- "meldingen": 0,
- "verstuurd": 0,
+ "meldingen": 1,
+ "verstuurd": 1,
  "ntfyFout": null,
- "uitkomst": "Check uitgevoerd. Niets nieuws te melden (geen nieuwe overstapkans boven je drempel, geen herinnering vandaag)."
+ "uitkomst": "Check uitgevoerd: 1 melding(en) verstuurd naar ntfy."
 }
